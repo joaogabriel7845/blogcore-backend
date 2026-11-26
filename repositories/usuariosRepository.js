@@ -38,3 +38,41 @@ export async function atualizarFoto(foto, id) {
         [foto, id]
     )
 }
+
+export async function seguirUsuario(idUserLogged, idUserFollow) {
+    await client.query('INSERT INTO follows VALUES($1, $2)',
+        [idUserLogged, idUserFollow]
+    )
+}
+
+export async function estaSeguindo(idUserLogged, idUserFollow) {
+    const response = await client.query('SELECT * FROM follows WHERE follower_id = $1 AND following_id = $2',
+        [idUserLogged, idUserFollow]
+    )
+
+    return response.rowCount > 0
+}
+
+export async function deixarDeSeguir(idUserLogged, idUserFollow) {
+    await client.query(
+        "DELETE FROM follows WHERE follower_id = $1 AND following_id = $2",
+        [idUserLogged, idUserFollow]
+    )
+}
+
+export async function quantSeguidores(id) {
+    const response = await client.query(
+        "SELECT COUNT(*) AS total FROM follows WHERE following_id = $1",
+        [id]
+    )
+
+    return Number(response.rows[0].total)
+}
+export async function quantSeguindo(id) {
+    const response = await client.query(
+        "SELECT COUNT(*) AS total FROM follows WHERE follower_id = $1",
+        [id]
+    )
+
+    return Number(response.rows[0].total)
+}

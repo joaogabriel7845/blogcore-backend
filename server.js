@@ -2,16 +2,22 @@ import fastify from "fastify";
 import cors from "@fastify/cors"
 import cloudinary from 'cloudinary'
 import multipart from '@fastify/multipart'
-import bcrypt from "bcrypt"
 import jwt from 'jsonwebtoken'
 import 'dotenv/config'
-import { atualizarBio, atualizarFoto, atualizarNome, buscarUsuarioEmail, buscarUsuarioId, criarUsuario } from "./repositories/usuariosRepository.js";
-import { atualizarPostagem, buscarPostagem, criarPostagens, deletarPostagem, listarPostagens, listarPostagensUsuario } from "./repositories/postsRepository.js";
+import { atualizarBio, atualizarFoto, atualizarNome, buscarUsuarioEmail, buscarUsuarioId, criarUsuario, deixarDeSeguir, estaSeguindo, quantSeguidores, quantSeguindo, seguirUsuario } from "./repositories/usuariosRepository.js";
+import { atualizarPostagem, buscarComentariosPost, buscarPostagem, criarComentario, criarPostagens, curtirPostagem, deletarComentario, deletarPostagem, listarPostagens, listarPostagensUsuario } from "./repositories/postsRepository.js";
 import { autenticar } from "./middlewares/auth.js";
+import { postVerify } from "./middlewares/posts.js";
+import { AuthService } from "./services/AuthService.js";
+import { AuthController } from "./controllers/AuthController.js";
 
 
 
 const server = fastify()
+
+const authService = new AuthService();
+const authController = new AuthController(authService);
+
 cloudinary.v2.config({
     cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
     api_key: process.env.CLOUDINARY_API_KEY,
@@ -28,8 +34,8 @@ await server.register(multipart, {
     limits: { fileSize: 5 * 1024 * 1024 }
 })
 
-server.get('/posts', async (req, res) => {
-    const postagens = await listarPostagens()
+server.get('/posts', {preHandler: autenticar}, async (req, res) => {
+    const postagens = await listarPostagens(req.usuario.id)
     return res.send(postagens)
 })
 
@@ -43,39 +49,19 @@ server.post('/posts', { preHandler: autenticar }, async (req, res) => {
     
 })
 
-server.put('/posts/:id', { preHandler: autenticar },async(req, res) => {
+server.put('/posts/:id', { preHandler: [autenticar, postVerify] },async(req, res) => {
 
     const {id} = req.params
     const {titulo, descricao} = req.body
-    
-    const post = await buscarPostagem(id)
-    
-    if(!post) {
-        return res.status(404).send({ message: 'Post não encontrado' })
-    }
-    
-    if(post.usuario_id !== req.usuario.id) {
-        return res.status(403).send({ message: 'Sem permissão' })
-    }
     
     await atualizarPostagem(titulo, descricao, id)
     res.status(204).send()
     
 })
 
-server.delete('/posts/:id', { preHandler: autenticar }, async(req, res) => {
+server.delete('/posts/:id', { preHandler: [autenticar, postVerify] }, async(req, res) => {
     
     const {id} = req.params    
-    
-    const post = await buscarPostagem(id)
-    
-    if(!post) {
-        return res.status(404).send({ message: 'Post não encontrado' })
-    }
-    
-    if(post.usuario_id !== req.usuario.id) {
-        return res.status(403).send({ message: 'Sem permissão' })
-    }
     
     await deletarPostagem(id)
     res.status(204).send()
@@ -91,6 +77,11 @@ server.get('/perfil/:id', { preHandler: autenticar } ,async(req, res) => {
     const usuario = await buscarUsuarioId(id)
     const postsUser = await listarPostagensUsuario(id)
 
+    const totalSeguidores = await quantSeguidores(id)
+    const totalSeguindo = await quantSeguindo(id)
+
+    const seguindo = await estaSeguindo(req.usuario.id, id)
+
     if(!usuario) {
         return res.status(404).send({ message: 'Usuário não encontrado' })
     }
@@ -100,7 +91,10 @@ server.get('/perfil/:id', { preHandler: autenticar } ,async(req, res) => {
     
     return res.send({
         usuario, 
-        postsUser
+        postsUser,
+        seguindo,
+        totalSeguidores,
+        totalSeguindo,
     })
     
 })
@@ -160,71 +154,103 @@ server.put('/perfil/:id/nome', {preHandler: autenticar}, async(req, res) => {
 
 })
 
-// Registro
+// Relações Usuário
 
-server.post('/register', async(req, res) => {
-    const {nome, email, senha} = req.body
+server.post('/usuarios/:id/seguir', {preHandler: autenticar}, async(req, res) => {
+    const id = req.params.id
 
-    const senhaHash = await bcrypt.hash(senha, 10)
+    await seguirUsuario(req.usuario.id, id)
 
-    const usuario = await buscarUsuarioEmail(email)
-    
-    if(usuario) {
-        res.status(409).send({ message: "Email já cadastrado" })
-        return
-    } 
-
-    await criarUsuario(nome, email, senhaHash)
-    
-    res.status(201).send()
-    
+    res.status(200).send()
 })
 
-// Login
-server.post('/login', async(req, res) => {
+server.delete('/usuarios/:id/seguir', {preHandler: autenticar}, async(req, res) => {
+    const idUserFollow = req.params.id
 
-    const {email, senha} = req.body
-    
-    const usuario = await buscarUsuarioEmail(email)
-    
-    if (!usuario) {
-        res.status(401).send({ message: "E-mail ou senha inválidos" })
-        return
+    if(req.usuario.id === idUserFollow) {
+        return res.status(400).send({ message: 'Você não pode deixar de seguir a si mesmo' })
     }
 
-    const senhaCorreta = await bcrypt.compare(senha, usuario.senha_hash)
+    await deixarDeSeguir(req.usuario.id, idUserFollow)
 
-    if (senhaCorreta) {
-        const secretKey = process.env.JWT_SECRET
-        
-        const token = jwt.sign({id: usuario.id, nome: usuario.nome}, secretKey, {
-            expiresIn: "1h"
-        })
-        
-        res.status(200).send({ token })
-
-    } else {
-        res.status(401).send({ message: "E-mail ou senha inválidos" })
-    }
+    return res.status(204).send()
 
 })
 
-// Validação JWT
+// Reações
+server.post('/posts/:postId/curtidas', {preHandler: autenticar}, async(req, res) => {
+    const postId = req.params.postId
 
-server.get('/validate-token', async(req, res) => {
+    await curtirPostagem(postId, req.usuario.id)
 
-    const authorization = req.headers.authorization
-    const secretKey = process.env.JWT_SECRET
-    const token = authorization.split(" ")[1]
+    return res.status(200).send()
 
-    try {
-        jwt.verify(token, secretKey)
-        return res.send()
-    } catch (error) {
-        return res.status(401).send({ message: "Token inválido ou expirado"})
+} )
+
+// Comentarios
+server.get('/posts/:postId/comentarios', {preHandler: autenticar}, async(req, res) => {
+    const postId = req.params.postId
+
+    const verificarPost = await buscarPostagem(postId)
+
+    if(!verificarPost) {
+        return res.status(404).send()
     }
 
+    const comentarios = await buscarComentariosPost(postId)
+
+    return res.send({
+        comentarios
+    })
+
 })
+
+server.post('/posts/:postId/comentarios', {preHandler: autenticar}, async(req, res) => {
+    const postId = req.params.postId
+    const { conteudo } = req.body
+
+    const verificarPost = await buscarPostagem(postId)
+
+    if(!verificarPost) {
+        return res.status(404).send()
+    }
+
+    if(conteudo.trim() === "") {
+       return res.status(400).send()
+    }
+
+    await criarComentario(req.usuario.id, postId, conteudo)
+
+    res.status(200).send()
+})
+
+server.delete('/posts/:postId/comentarios/:commentId', {preHandler: autenticar}, async(req, res) => {
+
+    const postId = req.params.postId
+    const commentId = req.params.commentId
+
+    const verificarPost = await buscarPostagem(postId)
+
+    if(!verificarPost) {
+        return res.status(404).send()
+    }
+
+    const removido = await deletarComentario(commentId, postId, req.usuario.id, verificarPost.usuario_id)
+
+    if (!removido) return res.status(404).send()
+
+    return res.status(204).send()
+
+})
+
+
+// Registro, Login e Validação
+
+server.post('/register', async(req, res) => authController.register(req, res))
+
+server.post('/login', async(req, res) => authController.login(req, res))
+
+server.get('/validate-token', async(req, res) => authController.validateToken(req, res))
 
 
 if (!process.env.VERCEL) {
