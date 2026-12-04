@@ -7,7 +7,7 @@
 - RQ02: o sistema deve guardar a sessão do usuário no navegador.
     - RQ02.1: o sistema deve armazenar no navegador apenas dados não sensíveis da sessão (id, nome e data de expiração).
 
-- RQ04: o sistema deve, ao receber a ação de logout, eliminar a sessão do usuário armazenada no navegador.
+- RQ03: o sistema deve, ao receber a ação de logout, eliminar a sessão do usuário armazenada no navegador.
 
-- RQ05: o sistema deve, após receber ação de logout, retornar para a página de login e cadastro.
+- RQ04: o sistema deve, após receber ação de logout, retornar para a página de login e cadastro.
 
