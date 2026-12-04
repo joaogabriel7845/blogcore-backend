@@ -20,6 +20,10 @@ API REST do BlogCore, uma rede social voltada para educação, em estilo Instagr
 - Edição de bio
 - Visualização de perfil de outros usuários
 
+## Documentação
+
+- [Requisitos do sistema](docs/requisitos.md)
+
 ## Como rodar localmente
 
 1. Clone o repositório:
